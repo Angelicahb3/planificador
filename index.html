@@ -483,20 +483,26 @@ input.standalone:focus{border-color:var(--sage);box-shadow:0 0 0 3px rgba(122,96
     <table style="min-width:560px;">
       <thead><tr>
         <th style="width:4%;text-align:center;">Activo</th>
-        <th style="width:24%">Concepto</th>
+        <th style="width:22%">Concepto</th>
         <th style="width:8%;text-align:center;">Tipo</th>
-        <th style="width:19%">Categoría</th>
-        <th style="width:13%;text-align:center;">Pagador</th>
-        <th style="width:24%;text-align:right;">Monto mensual</th>
+        <th style="width:18%">Categoría</th>
+        <th style="width:13%;text-align:right;">Angélica $</th>
+        <th style="width:13%;text-align:right;">Jorge $</th>
         <th>—</th>
       </tr></thead>
       <tbody id="expense-body"></tbody>
       <tfoot><tr>
-        <td colspan="5" style="color:var(--forest);font-size:13px;">
+        <td colspan="4" style="color:var(--forest);font-size:13px;">
           TOTAL GASTOS ACTIVOS
           <span id="omitidos-badge" style="display:none;" class="omitidos-badge"></span>
         </td>
-        <td style="text-align:right;font-size:15px;color:var(--red);" id="total-gastos-cell">$0</td>
+        <td style="text-align:right;font-size:13px;color:#7A60E8;" id="total-gastos-ang">$0</td>
+        <td style="text-align:right;font-size:13px;color:#F5922A;" id="total-gastos-jor">$0</td>
+        <td></td>
+      </tr>
+      <tr>
+        <td colspan="4" style="color:var(--text2);font-size:11.5px;padding-top:2px;">TOTAL COMBINADO</td>
+        <td colspan="2" style="text-align:right;font-size:15px;color:var(--red);" id="total-gastos-cell">$0</td>
         <td></td>
       </tr></tfoot>
     </table>
@@ -936,11 +942,21 @@ function migrateOneCat(cat){
   if(!CATS.find(c=>c.key===cat))return 'Otros';
   return cat;
 }
+function expMonto(e){return (e.monto_ang||0)+(e.monto_jor||0);}
 function migrateExpenses(arr){
   return (arr||[]).map(e=>{
     e.cat=migrateOneCat(e.cat);
     if(e.active===undefined)e.active=true;
     if(e.tipo===undefined)e.tipo='Fijo';
+    // Migrate old single-pagador model → split monto_ang / monto_jor
+    if(e.monto!==undefined && e.monto_ang===undefined && e.monto_jor===undefined){
+      const m=e.monto||0;
+      if(e.pagador==='jor'){e.monto_ang=0;e.monto_jor=m;}
+      else{e.monto_ang=m;e.monto_jor=0;}
+      delete e.monto; delete e.pagador;
+    }
+    if(e.monto_ang===undefined)e.monto_ang=0;
+    if(e.monto_jor===undefined)e.monto_jor=0;
     return e;
   });
 }
@@ -956,56 +972,121 @@ function migrateGastoReal(gr){
 
 // Returns month object {ang_real:[],jor_real:[],gastos:[]} — migrates if needed
 function getMesObj(mk){
-  if(!state.gastoReal.meses[mk])state.gastoReal.meses[mk]={ang_real:[],jor_real:[],gastos:[],deletedFixed:[]};
+  if(!state.gastoReal.meses[mk])state.gastoReal.meses[mk]={ang_real:[],jor_real:[],gastos:[],deletedFixed:[],deletedFixedInc:{}};
   const m=state.gastoReal.meses[mk];
   // Migrate old format: plain array → object
   if(Array.isArray(m)){
-    state.gastoReal.meses[mk]={ang_real:[],jor_real:[],gastos:m,deletedFixed:[]};
+    state.gastoReal.meses[mk]={ang_real:[],jor_real:[],gastos:m,deletedFixed:[],deletedFixedInc:{}};
     return state.gastoReal.meses[mk];
   }
   if(!m.ang_real)m.ang_real=[];
   if(!m.jor_real)m.jor_real=[];
   if(!m.gastos)m.gastos=[];
   if(!m.deletedFixed)m.deletedFixed=[];
+  if(!m.deletedFixedInc)m.deletedFixedInc={};
   return m;
 }
 
 // Auto-sync all active FIJO budget expenses into a month's gastos
 // Variable expenses accumulate sub-captures via parentSrcId, not a placeholder
+// Split expenses generate up to 2 entries per expense: <id>_ang and <id>_jor
 function syncFixedToReal(mk){
   const mes=getMesObj(mk);
-  const activeIds=new Set(state.expenses.filter(e=>e.active!==false).map(e=>e.id));
+  const activeExpIds=new Set(state.expenses.filter(e=>e.active!==false).map(e=>e.id));
+  // Helper: get base numeric expense id from srcId (handles old numeric and new composite format)
+  function baseId(srcId){
+    if(typeof srcId==='number')return srcId;
+    if(typeof srcId==='string'){
+      const m=srcId.match(/^(\d+)_(ang|jor)$/);
+      if(m)return parseInt(m[1]);
+      return parseInt(srcId)||null;
+    }
+    return null;
+  }
   // Remove auto-synced Fijo entries whose budget expense was deleted/deactivated
-  mes.gastos=mes.gastos.filter(g=>!g.srcId||activeIds.has(g.srcId));
+  mes.gastos=mes.gastos.filter(g=>{
+    if(!g.srcId)return true;
+    const bid=baseId(g.srcId);
+    return bid!==null&&activeExpIds.has(bid);
+  });
   // Migrate old Variable $0 placeholder entries → remove them (sub-captures replace them)
   mes.gastos=mes.gastos.filter(g=>{
     if(!g.srcId)return true;
-    const exp=state.expenses.find(e=>e.id===g.srcId);
-    if(exp&&exp.tipo==='Variable'&&g.monto===0&&!g.capture)return false; // old placeholder
+    const exp=state.expenses.find(e=>e.id===baseId(g.srcId));
+    if(exp&&exp.tipo==='Variable'&&g.monto===0&&!g.capture)return false;
     return true;
   });
   // Migrate old Variable srcId entries that have monto > 0 → convert to parentSrcId sub-captures
   mes.gastos.forEach(g=>{
     if(!g.srcId)return;
-    const exp=state.expenses.find(e=>e.id===g.srcId);
+    const expId=baseId(g.srcId);
+    const exp=state.expenses.find(e=>e.id===expId);
     if(exp&&exp.tipo==='Variable'&&!g.parentSrcId){
-      g.parentSrcId=g.srcId;
+      g.parentSrcId=expId;
       delete g.srcId;
       g.capture=true;
     }
   });
-  // Only sync Fijo type budget expenses
+  // Migrate old Fijo entries with legacy numeric/non-composite srcId → remove (split entries replace them)
+  mes.gastos=mes.gastos.filter(g=>{
+    if(!g.srcId)return true;
+    if(typeof g.srcId==='number')return false;
+    if(typeof g.srcId==='string'&&!/_(ang|jor)$/.test(g.srcId))return false;
+    return true;
+  });
+  // Only sync Fijo type budget expenses — create up to 2 entries per expense (one per person with monto > 0)
   const fijoExps=state.expenses.filter(e=>e.active!==false&&(e.tipo||'Fijo')==='Fijo');
   fijoExps.forEach(exp=>{
     if(mes.deletedFixed.includes(exp.id))return;
-    const existing=mes.gastos.find(g=>g.srcId===exp.id);
-    if(!existing){
-      mes.gastos.push({id:nReal++,concepto:exp.concepto,cat:exp.cat,monto:exp.monto,srcId:exp.id,pagador:exp.pagador||''});
+    const srcAng=String(exp.id)+'_ang';
+    const srcJor=String(exp.id)+'_jor';
+    // Angélica's portion
+    if((exp.monto_ang||0)>0){
+      const ex=mes.gastos.find(g=>g.srcId===srcAng);
+      if(!ex){
+        mes.gastos.push({id:nReal++,concepto:exp.concepto,cat:exp.cat,monto:exp.monto_ang,pagador:'ang',srcId:srcAng});
+      }else{
+        ex.concepto=exp.concepto;ex.cat=exp.cat;ex.monto=exp.monto_ang;
+      }
     }else{
-      existing.concepto=exp.concepto;
-      existing.cat=exp.cat;
-      existing.pagador=exp.pagador||'';
+      mes.gastos=mes.gastos.filter(g=>g.srcId!==srcAng);
     }
+    // Jorge's portion
+    if((exp.monto_jor||0)>0){
+      const ex=mes.gastos.find(g=>g.srcId===srcJor);
+      if(!ex){
+        mes.gastos.push({id:nReal++,concepto:exp.concepto,cat:exp.cat,monto:exp.monto_jor,pagador:'jor',srcId:srcJor});
+      }else{
+        ex.concepto=exp.concepto;ex.cat=exp.cat;ex.monto=exp.monto_jor;
+      }
+    }else{
+      mes.gastos=mes.gastos.filter(g=>g.srcId!==srcJor);
+    }
+  });
+}
+
+// Auto-sync FIJO incomes from global definitions into a month's ang_real / jor_real
+function syncFixedIncomes(mk){
+  const mes=getMesObj(mk);
+  const persons=[{key:'ang',arr:state.ang_incomes||[]},{key:'jor',arr:state.jor_incomes||[]}];
+  persons.forEach(({key,arr})=>{
+    const fijoIncs=arr.filter(i=>(i.tipo||'Fijo')==='Fijo');
+    const realArr=mes[key+'_real'];
+    const deleted=mes.deletedFixedInc[key]||[];
+    // Remove auto-synced entries whose source definition was deleted
+    const activeIds=new Set(fijoIncs.map(i=>i.id));
+    mes[key+'_real']=realArr.filter(r=>!r.srcId||activeIds.has(r.srcId));
+    // Insert or update
+    fijoIncs.forEach(inc=>{
+      if(deleted.includes(inc.id))return;
+      const existing=mes[key+'_real'].find(r=>r.srcId===inc.id);
+      if(!existing){
+        mes[key+'_real'].push({id:nRealInc++,concepto:inc.concepto,monto:inc.monto,srcId:inc.id});
+      }else{
+        existing.concepto=inc.concepto;
+        existing.monto=inc.monto;
+      }
+    });
   });
 }
 
@@ -1114,21 +1195,22 @@ function downloadExpenseTemplate(){
   if(!window.XLSX){alert('La librería de Excel aún no está lista. Intente en un momento.');return;}
   const cats=CATS.map(c=>c.key).join(' | ');
   const ws=XLSX.utils.aoa_to_sheet([
-    ['Concepto','Tipo','Categoría','Monto mensual'],
-    ['Renta','Fijo','Servicios del Hogar',8500],
-    ['Electricidad (CFE)','Fijo','Servicios del Hogar',600],
-    ['Supermercado','Variable','Alimentos y Despensa',4000],
-    ['Netflix','Fijo','Entretenimiento',219],
-    ['Gimnasio','Fijo','Fitness y Bienestar',599],
-    ['Crédito auto','Fijo','Deuda / Crédito',3200],
+    ['Concepto','Tipo','Categoría','Angélica $','Jorge $'],
+    ['Renta','Fijo','Servicios del Hogar',10000,8000],
+    ['Electricidad (CFE)','Fijo','Servicios del Hogar',600,0],
+    ['Supermercado','Variable','Alimentos y Despensa',2000,2000],
+    ['Netflix','Fijo','Entretenimiento',219,0],
+    ['Gimnasio','Fijo','Fitness y Bienestar',599,599],
+    ['Crédito auto','Fijo','Deuda / Crédito',3200,0],
   ]);
   // Estilos de ancho de columna
-  ws['!cols']=[{wch:32},{wch:12},{wch:26},{wch:16}];
+  ws['!cols']=[{wch:32},{wch:12},{wch:26},{wch:14},{wch:14}];
   // Nota de categorías válidas en fila 9
   XLSX.utils.sheet_add_aoa(ws,[
     [''],
     ['Categorías válidas: '+cats],
     ['Tipos válidos: Fijo | Variable'],
+    ['Columnas Angélica $ y Jorge $: monto que paga cada persona (puede ser 0)'],
   ],{origin:'A8'});
   const wb=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,ws,'Gastos');
@@ -1158,9 +1240,11 @@ function importExpenseExcel(e){
         const catMatch=CATS.find(c=>c.key.toLowerCase()===catRaw.toLowerCase())
           ||CATS.find(c=>c.key.toLowerCase().includes(catRaw.toLowerCase()));
         const cat=catMatch?catMatch.key:'Otros';
-        const montoRaw=(r[3]||'0').toString().replace(/[$,\s]/g,'');
-        const monto=parseFloat(montoRaw)||0;
-        imported.push({id:nExp++,concepto,cat,tipo,monto,active:true});
+        const montoAngRaw=(r[3]||'0').toString().replace(/[$,\s]/g,'');
+        const montoJorRaw=(r[4]||'0').toString().replace(/[$,\s]/g,'');
+        const monto_ang=parseFloat(montoAngRaw)||0;
+        const monto_jor=parseFloat(montoJorRaw)||0;
+        imported.push({id:nExp++,concepto,cat,tipo,monto_ang,monto_jor,active:true});
       }
       if(!imported.length){
         alert('No se encontraron filas con datos válidos.\n\nVerifique que la primera fila sea encabezado y que la columna A (Concepto) tenga texto.');
@@ -1186,9 +1270,9 @@ function importExpenseExcel(e){
 }
 
 // ── BUDGET EXPENSES (Tab 1) ─────────────────────────────────────────────────
-function addExpense(){state.expenses.push({id:nExp++,concepto:'',cat:'Otros',tipo:'Fijo',pagador:'',monto:0,active:true});renderExpenses();saveState();recalc();}
+function addExpense(){state.expenses.push({id:nExp++,concepto:'',cat:'Otros',tipo:'Fijo',monto_ang:0,monto_jor:0,active:true});renderExpenses();saveState();recalc();}
 function removeExpense(id){state.expenses=state.expenses.filter(e=>e.id!==id);renderExpenses();recalc();saveState();}
-function updateExpense(id,f,v){const e=state.expenses.find(e=>e.id===id);if(!e)return;e[f]=f==='monto'?parseFloat(v)||0:v;recalc();saveState();}
+function updateExpense(id,f,v){const e=state.expenses.find(e=>e.id===id);if(!e)return;e[f]=(f==='monto_ang'||f==='monto_jor')?parseFloat(v)||0:v;recalc();saveState();}
 function toggleExpense(id){const e=state.expenses.find(e=>e.id===id);if(!e)return;e.active=!e.active;renderExpenses();recalc();saveState();}
 function toggleRealSort(){
   realSortByCat=!realSortByCat;
@@ -1206,7 +1290,7 @@ function toggleSort(){
 }
 function renderExpenses(){
   const tb=document.getElementById('expense-body');tb.innerHTML='';
-  if(!state.expenses.length){tb.innerHTML='<tr class="empty-row"><td colspan="7">Sin gastos. Haz clic en "+ Agregar gasto".</td></tr>';return;}
+  if(!state.expenses.length){tb.innerHTML='<tr class="empty-row"><td colspan="6">Sin gastos. Haz clic en "+ Agregar gasto".</td></tr>';return;}
   let list=[...state.expenses];
   if(expSortByCat){
     const catIdx=Object.fromEntries(CATS.map((c,i)=>[c.key,i]));
@@ -1219,21 +1303,20 @@ function renderExpenses(){
       const col=catColor(exp.cat);
       const sepTr=document.createElement('tr');
       sepTr.className='cat-sep-row';
-      sepTr.innerHTML=`<td colspan="7"><span class="cat-dot" style="background:${col};"></span>${exp.cat}</td>`;
+      sepTr.innerHTML=`<td colspan="6"><span class="cat-dot" style="background:${col};"></span>${exp.cat}</td>`;
       tb.appendChild(sepTr);
     }
     const act=exp.active!==false;
     const col=catColor(exp.cat);
     const tipo=exp.tipo||'Fijo';
-    const pag=exp.pagador||'';
     const tr=document.createElement('tr');
     if(!act)tr.className='inactive';
     tr.innerHTML=`<td style="text-align:center;vertical-align:middle;"><input type="checkbox" class="exp-toggle"${act?' checked':''} onchange="toggleExpense(${exp.id})" title="${act?'Desactivar':'Activar'}"></td>
     <td><input type="text" value="${esc(exp.concepto)}" placeholder="Concepto..." onchange="updateExpense(${exp.id},'concepto',this.value)" style="width:100%;"></td>
     <td style="text-align:center;"><select style="font-size:11.5px;padding:3px 5px;" onchange="updateExpense(${exp.id},'tipo',this.value)"><option${tipo==='Fijo'?' selected':''}>Fijo</option><option${tipo==='Variable'?' selected':''}>Variable</option></select></td>
     <td><div style="display:flex;align-items:center;gap:5px;"><span class="cat-dot" id="cd${exp.id}" style="background:${col};"></span><select onchange="updateExpense(${exp.id},'cat',this.value);document.getElementById('cd${exp.id}').style.background=catColor(this.value)">${catOptions(exp.cat)}</select></div></td>
-    <td style="text-align:center;"><select style="font-size:11.5px;padding:3px 6px;" onchange="updateExpense(${exp.id},'pagador',this.value)"><option value="">—</option><option value="ang"${pag==='ang'?' selected':''}>Angélica</option><option value="jor"${pag==='jor'?' selected':''}>Jorge</option></select></td>
-    <td style="text-align:right;"><input type="number" value="${exp.monto||''}" placeholder="0" min="0" step="100" onchange="updateExpense(${exp.id},'monto',this.value)" style="text-align:right;width:100%;"></td>
+    <td style="text-align:right;"><input type="number" value="${exp.monto_ang||''}" placeholder="0" min="0" step="100" onchange="updateExpense(${exp.id},'monto_ang',this.value)" style="text-align:right;width:100%;background:rgba(122,96,232,.07);"></td>
+    <td style="text-align:right;"><input type="number" value="${exp.monto_jor||''}" placeholder="0" min="0" step="100" onchange="updateExpense(${exp.id},'monto_jor',this.value)" style="text-align:right;width:100%;background:rgba(245,146,42,.07);"></td>
     <td style="text-align:center;"><button class="delete-btn" onclick="removeExpense(${exp.id})">×</button></td>`;
     tb.appendChild(tr);
   });
@@ -1246,11 +1329,11 @@ function recalc(){
   state.jor_incomes.forEach(i=>{i.tipo==='Fijo'?jF+=i.monto:jV+=i.monto;});
   const tAng=aF+aV,tJor=jF+jV,tInc=tAng+tJor;
 
-  let tGas=0,tOmit=0,cOmit=0;
+  let tGas=0,tOmit=0,cOmit=0,tGasAng=0,tGasJor=0;
   const catTot={};CATS.forEach(c=>{catTot[c.key]=0;});
   state.expenses.forEach(e=>{
-    if(e.active!==false){tGas+=e.monto||0;catTot[e.cat]=(catTot[e.cat]||0)+(e.monto||0);}
-    else{tOmit+=e.monto||0;cOmit++;}
+    if(e.active!==false){const m=expMonto(e);tGas+=m;tGasAng+=(e.monto_ang||0);tGasJor+=(e.monto_jor||0);catTot[e.cat]=(catTot[e.cat]||0)+m;}
+    else{tOmit+=expMonto(e);cOmit++;}
   });
   const flujo=tInc-tGas;
 
@@ -1272,6 +1355,8 @@ function recalc(){
   const pct=tInc>0?((flujo/tInc)*100).toFixed(1):0;
   set('kpi-flujo-pct',pct+'% del ingreso');
   set('total-gastos-cell',fmt(tGas));
+  set('total-gastos-ang',fmt(tGasAng));
+  set('total-gastos-jor',fmt(tGasJor));
   set('flujo-ing',fmt(tInc));set('flujo-gas',fmt(tGas));
   const fEl=el('flujo-libre-big');fEl.textContent=fmt(flujo);fEl.style.color=flujo>=0?'var(--green)':'var(--red)';
   el('flujo-card-wrap').className='flujo-card'+(flujo<0?' negative':'');
@@ -1373,7 +1458,13 @@ function addRealIncome(p){
   renderRealIncomes();renderRealKPIs();saveState();
 }
 function removeRealIncome(p,id){
-  const m=curMes();m[p+'_real']=m[p+'_real'].filter(i=>i.id!==id);
+  const m=curMes();
+  const inc=m[p+'_real'].find(i=>i.id===id);
+  if(inc&&inc.srcId){
+    if(!m.deletedFixedInc[p])m.deletedFixedInc[p]=[];
+    m.deletedFixedInc[p].push(inc.srcId);
+  }
+  m[p+'_real']=m[p+'_real'].filter(i=>i.id!==id);
   renderRealIncomes();renderRealKPIs();saveState();
 }
 function updateRealIncome(p,id,f,v){
@@ -1388,9 +1479,16 @@ function renderRealIncomes(){
     if(!list.length){tb.innerHTML=`<tr class="empty-row"><td colspan="3">Sin registros.</td></tr>`;return;}
     list.forEach(inc=>{
       const tr=document.createElement('tr');
-      tr.innerHTML=`<td><input type="text" value="${esc(inc.concepto)}" placeholder="Concepto..." onchange="updateRealIncome('${p}',${inc.id},'concepto',this.value)" style="width:100%;"></td>
-      <td style="text-align:right;"><input type="number" value="${inc.monto||''}" placeholder="0" min="0" step="100" onchange="updateRealIncome('${p}',${inc.id},'monto',this.value)" style="text-align:right;width:100%;"></td>
-      <td style="text-align:center;"><button class="delete-btn" onclick="removeRealIncome('${p}',${inc.id})">×</button></td>`;
+      const isFixed=!!inc.srcId;
+      if(isFixed){
+        tr.innerHTML=`<td><span style="font-size:12px;color:var(--text);">${esc(inc.concepto)}</span> <span style="font-size:10px;font-weight:700;background:var(--bg-alt);color:var(--blue);border-radius:10px;padding:2px 7px;margin-left:4px;letter-spacing:.4px;">FIJO</span></td>
+        <td style="text-align:right;font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--text);">${fmt(inc.monto)}</td>
+        <td style="text-align:center;"><button class="delete-btn" title="Excluir este mes" onclick="removeRealIncome('${p}',${inc.id})">×</button></td>`;
+      }else{
+        tr.innerHTML=`<td><input type="text" value="${esc(inc.concepto)}" placeholder="Concepto..." onchange="updateRealIncome('${p}',${inc.id},'concepto',this.value)" style="width:100%;"></td>
+        <td style="text-align:right;"><input type="number" value="${inc.monto||''}" placeholder="0" min="0" step="100" onchange="updateRealIncome('${p}',${inc.id},'monto',this.value)" style="text-align:right;width:100%;"></td>
+        <td style="text-align:center;"><button class="delete-btn" onclick="removeRealIncome('${p}',${inc.id})">×</button></td>`;
+      }
       tb.appendChild(tr);
     });
   });
@@ -1420,6 +1518,7 @@ function updateRealExpense(id,f,v){
 
 function renderGastoTab(){
   syncFixedToReal(curMonth());
+  syncFixedIncomes(curMonth());
   syncMsiToReal(curMonth());
   const lbl=monthLabel(curMonth());
   set('month-display',lbl.charAt(0).toUpperCase()+lbl.slice(1));
@@ -1428,7 +1527,7 @@ function renderGastoTab(){
   // Avance cards
   const entries=curEntries();
   const budByCat={};
-  state.expenses.filter(e=>e.active!==false).forEach(e=>{budByCat[e.cat]=(budByCat[e.cat]||0)+(e.monto||0);});
+  state.expenses.filter(e=>e.active!==false).forEach(e=>{budByCat[e.cat]=(budByCat[e.cat]||0)+expMonto(e);});
   const realByCat={};
   entries.forEach(e=>{realByCat[e.cat]=(realByCat[e.cat]||0)+(e.monto||0);});
   const activeCats=CATS.filter(c=>budByCat[c.key]||realByCat[c.key]);
@@ -1508,7 +1607,7 @@ function renderRealKPIs(){
   const tJorReal=mes.jor_real.reduce((s,i)=>s+(i.monto||0),0);
   const tRealInc=tAngReal+tJorReal;
   const flujoReal=tRealInc-tRealGas;
-  const tPresup=state.expenses.filter(e=>e.active!==false).reduce((s,e)=>s+(e.monto||0),0);
+  const tPresup=state.expenses.filter(e=>e.active!==false).reduce((s,e)=>s+expMonto(e),0);
   const dif=tPresup-tRealGas;
 
   set('r-ang-total',fmt(tAngReal));
@@ -1537,7 +1636,7 @@ function renderResumenPersonas(){
   ];
   // Budget per category for mini progress bars
   const budByCatP={};
-  (state.expenses||[]).filter(e=>e.active!==false).forEach(e=>{budByCatP[e.cat]=(budByCatP[e.cat]||0)+(e.monto||0);});
+  (state.expenses||[]).filter(e=>e.active!==false).forEach(e=>{budByCatP[e.cat]=(budByCatP[e.cat]||0)+expMonto(e);});
   div.innerHTML=personas.map(p=>{
     const gastos=entries.filter(g=>g.pagador===p.key);
     const totalGasto=gastos.reduce((s,g)=>s+(g.monto||0),0);
@@ -1638,7 +1737,7 @@ function renderCategoryChart(){
   if(!section||typeof Chart==='undefined')return;
   const entries=curEntries();
   const budByCat={};
-  state.expenses.filter(e=>e.active!==false).forEach(e=>{budByCat[e.cat]=(budByCat[e.cat]||0)+(e.monto||0);});
+  state.expenses.filter(e=>e.active!==false).forEach(e=>{budByCat[e.cat]=(budByCat[e.cat]||0)+expMonto(e);});
   const realByCat={};
   entries.forEach(e=>{realByCat[e.cat]=(realByCat[e.cat]||0)+(e.monto||0);});
   const activeCats=CATS.filter(c=>budByCat[c.key]||realByCat[c.key]);
@@ -1676,7 +1775,7 @@ function renderComparison(){
   const tb=document.getElementById('comparison-body');tb.innerHTML='';
   const entries=curEntries();
   const pByCat={},rByCat={};
-  state.expenses.filter(e=>e.active!==false).forEach(e=>{pByCat[e.cat]=(pByCat[e.cat]||0)+(e.monto||0);});
+  state.expenses.filter(e=>e.active!==false).forEach(e=>{pByCat[e.cat]=(pByCat[e.cat]||0)+expMonto(e);});
   entries.forEach(e=>{rByCat[e.cat]=(rByCat[e.cat]||0)+(e.monto||0);});
   const keys=new Set([...Object.keys(pByCat),...Object.keys(rByCat)]);
   if(!keys.size){tb.innerHTML='<tr class="empty-row"><td colspan="4">Agrega gastos en ambas pestañas para ver la comparación.</td></tr>';set('comp-tot-p','$0');set('comp-tot-r','$0');el('comp-tot-d').textContent='$0';el('comp-tot-d').style.color='';return;}
@@ -1708,7 +1807,7 @@ function exportPDF(){
   const tJorReal=mesObj.jor_real.reduce((s,i)=>s+(i.monto||0),0);
   const tRealInc=tAngReal+tJorReal;
   const flujoReal=tRealInc-tRealGas;
-  const tPresup=state.expenses.filter(e=>e.active!==false).reduce((s,e)=>s+(e.monto||0),0);
+  const tPresup=state.expenses.filter(e=>e.active!==false).reduce((s,e)=>s+expMonto(e),0);
   const dif=tPresup-tRealGas;
 
   // Income rows
@@ -1724,7 +1823,7 @@ function exportPDF(){
     :'<tr><td colspan="3" style="text-align:center;color:#5A7080;font-style:italic;">Sin registros</td></tr>';
 
   const pByCat={},rByCat={};
-  state.expenses.filter(e=>e.active!==false).forEach(e=>{pByCat[e.cat]=(pByCat[e.cat]||0)+(e.monto||0);});
+  state.expenses.filter(e=>e.active!==false).forEach(e=>{pByCat[e.cat]=(pByCat[e.cat]||0)+expMonto(e);});
   entries.forEach(e=>{rByCat[e.cat]=(rByCat[e.cat]||0)+(e.monto||0);});
   const keys=new Set([...Object.keys(pByCat),...Object.keys(rByCat)]);
   const compRows=CATS.filter(c=>keys.has(c.key)).map(cat=>{
@@ -2592,3 +2691,4 @@ document.addEventListener('DOMContentLoaded',()=>{
 </script>
 </body>
 </html>
+
