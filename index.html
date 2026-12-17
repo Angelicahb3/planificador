@@ -353,6 +353,23 @@ input.standalone:focus{border-color:var(--sage);box-shadow:0 0 0 3px rgba(122,96
 .persona-cat-bar-fill{height:100%;border-radius:3px;transition:width .4s;}
 .persona-cat-pct{font-size:10px;font-weight:600;color:var(--text2);width:28px;text-align:right;flex-shrink:0;font-variant-numeric:tabular-nums;}
 .persona-cat-amt{font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;flex-shrink:0;white-space:nowrap;}
+/* ── EDIT EXPENSE MODAL ──────────────────────────────────────── */
+.modal-overlay{position:fixed;inset:0;background:rgba(22,8,64,.55);z-index:300;display:none;align-items:center;justify-content:center;padding:20px;}
+.modal-overlay.open{display:flex;}
+.modal-card{background:#fff;border-radius:16px;width:100%;max-width:430px;box-shadow:var(--shadow-lg);overflow:hidden;}
+.modal-header{background:var(--grad-header);padding:16px 20px;display:flex;align-items:center;justify-content:space-between;color:#fff;font-size:14px;font-weight:700;}
+.modal-close{background:none;border:none;color:rgba(255,255,255,.65);font-size:22px;cursor:pointer;padding:0 4px;line-height:1;font-family:'Inter',sans-serif;}
+.modal-close:hover{color:#fff;}
+.modal-note{background:var(--amber-bg);border-left:3px solid var(--amber);color:var(--amber);font-size:11.5px;padding:10px 16px;line-height:1.5;}
+.modal-body{padding:20px;display:flex;flex-direction:column;gap:14px;}
+.modal-label{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.7px;color:var(--text2);display:block;margin-bottom:4px;}
+.modal-input{width:100%;padding:9px 12px;border:1.5px solid var(--border);border-radius:9px;font-family:'Inter',sans-serif;font-size:13px;color:var(--text);outline:none;background:var(--bg-card);transition:border-color .2s,box-shadow .2s;}
+.modal-input:focus{border-color:var(--sage);box-shadow:0 0 0 2px rgba(122,96,232,.15);}
+.modal-footer{padding:14px 20px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px;}
+.btn-danger{background:var(--red-bg);color:var(--red);border:1px solid rgba(208,53,104,.2);}
+.btn-danger:hover{background:var(--red);color:#fff;}
+.edit-btn{background:none;border:none;cursor:pointer;color:var(--text2);font-size:13px;padding:3px 6px;border-radius:4px;transition:all .15s;line-height:1;}
+.edit-btn:hover{color:var(--sage);background:rgba(122,96,232,.12);}
 </style>
 
 <!-- Firebase v8 compat SDKs (via jsDelivr) -->
@@ -1040,28 +1057,31 @@ function syncFixedToReal(mk){
   // Only sync Fijo type budget expenses — create up to 2 entries per expense (one per person with monto > 0)
   const fijoExps=state.expenses.filter(e=>e.active!==false&&(e.tipo||'Fijo')==='Fijo');
   fijoExps.forEach(exp=>{
-    if(mes.deletedFixed.includes(exp.id))return;
     const srcAng=String(exp.id)+'_ang';
     const srcJor=String(exp.id)+'_jor';
-    // Angélica's portion
-    if((exp.monto_ang||0)>0){
+    // Angélica's portion — skip if manually removed this month
+    if((exp.monto_ang||0)>0 && !mes.deletedFixed.includes(srcAng)){
       const ex=mes.gastos.find(g=>g.srcId===srcAng);
       if(!ex){
         mes.gastos.push({id:nReal++,concepto:exp.concepto,cat:exp.cat,monto:exp.monto_ang,pagador:'ang',srcId:srcAng});
       }else{
         ex.concepto=exp.concepto;ex.cat=exp.cat;ex.monto=exp.monto_ang;
       }
+    }else if(mes.deletedFixed.includes(srcAng)){
+      // was explicitly removed — keep it out
     }else{
       mes.gastos=mes.gastos.filter(g=>g.srcId!==srcAng);
     }
-    // Jorge's portion
-    if((exp.monto_jor||0)>0){
+    // Jorge's portion — skip if manually removed this month
+    if((exp.monto_jor||0)>0 && !mes.deletedFixed.includes(srcJor)){
       const ex=mes.gastos.find(g=>g.srcId===srcJor);
       if(!ex){
         mes.gastos.push({id:nReal++,concepto:exp.concepto,cat:exp.cat,monto:exp.monto_jor,pagador:'jor',srcId:srcJor});
       }else{
         ex.concepto=exp.concepto;ex.cat=exp.cat;ex.monto=exp.monto_jor;
       }
+    }else if(mes.deletedFixed.includes(srcJor)){
+      // was explicitly removed — keep it out
     }else{
       mes.gastos=mes.gastos.filter(g=>g.srcId!==srcJor);
     }
@@ -1602,7 +1622,7 @@ function renderRealExpenses(){
     <td style="text-align:right;"><input type="number" value="${exp.monto||''}" placeholder="0" min="0" step="100" onchange="updateRealExpense(${exp.id},'monto',this.value)" style="text-align:right;width:100%;"></td>
     <td><select id="rpag${exp.id}" onchange="updateRealExpense(${exp.id},'pagador',this.value);refreshTarjetaSelect(${exp.id})"><option value="">—</option><option value="ang"${pg==='ang'?' selected':''}>Angélica</option><option value="jor"${pg==='jor'?' selected':''}>Jorge</option></select></td>
     <td><select id="rtar${exp.id}" onchange="updateRealExpense(${exp.id},'tarjeta',this.value)">${tarjetaOptions(pg,exp.tarjeta||'')}</select></td>
-    <td style="text-align:center;"><button class="delete-btn" onclick="removeRealExpense(${exp.id})" title="${exp.srcId?'Quitar de este mes':'Eliminar'}">×</button></td>`;
+    <td style="text-align:center;white-space:nowrap;"><button class="edit-btn" onclick="openEditRealExpense(${exp.id})" title="Editar">✏</button><button class="delete-btn" onclick="removeRealExpense(${exp.id})" title="${exp.srcId?'Quitar de este mes':'Eliminar'}">×</button></td>`;
     tb.appendChild(tr);
   });
 }
@@ -2753,8 +2773,112 @@ document.addEventListener('DOMContentLoaded',()=>{
     if(inp)inp.focus();
   },100);
 });
+
+// ── EDIT REAL EXPENSE MODAL ──────────────────────────────────────────────────
+let _editingRealId=null;
+
+function openEditRealExpense(id){
+  const e=curEntries().find(e=>e.id===id);
+  if(!e)return;
+  _editingRealId=id;
+  document.getElementById('em-concepto').value=e.concepto||'';
+  document.getElementById('em-cat').value=e.cat||'Otros';
+  document.getElementById('em-monto').value=e.monto||'';
+  document.getElementById('em-pagador').value=e.pagador||'';
+  const noteEl=document.getElementById('em-fixed-note');
+  if(noteEl)noteEl.style.display=e.srcId?'block':'none';
+  document.getElementById('edit-expense-modal').classList.add('open');
+  setTimeout(()=>document.getElementById('em-concepto').focus(),80);
+}
+
+function closeEditRealExpense(){
+  document.getElementById('edit-expense-modal').classList.remove('open');
+  _editingRealId=null;
+}
+
+function saveEditRealExpense(){
+  const mes=curMes();
+  const e=mes.gastos.find(e=>e.id===_editingRealId);
+  if(!e){closeEditRealExpense();return;}
+  const newPagador=document.getElementById('em-pagador').value;
+  // If pagador changed on a synced entry, detach it from auto-sync to preserve change
+  if(e.srcId && newPagador!==e.pagador){
+    if(!mes.deletedFixed.includes(e.srcId)) mes.deletedFixed.push(e.srcId);
+    delete e.srcId;
+  }
+  e.concepto=document.getElementById('em-concepto').value;
+  e.cat=document.getElementById('em-cat').value;
+  e.monto=parseFloat(document.getElementById('em-monto').value)||0;
+  e.pagador=newPagador;
+  e.tarjeta='';
+  renderGastoTab();saveState();
+  closeEditRealExpense();
+}
+
+function deleteFromEditModal(){
+  if(_editingRealId===null)return;
+  const mes=curMes();
+  const exp=mes.gastos.find(e=>e.id===_editingRealId);
+  if(exp&&exp.srcId&&!mes.deletedFixed.includes(exp.srcId)){mes.deletedFixed.push(exp.srcId);}
+  mes.gastos=mes.gastos.filter(e=>e.id!==_editingRealId);
+  renderGastoTab();saveState();
+  closeEditRealExpense();
+}
+</script>
+
+<!-- ══ EDIT EXPENSE MODAL ══ -->
+<div id="edit-expense-modal" class="modal-overlay" onclick="if(event.target===this)closeEditRealExpense()">
+  <div class="modal-card">
+    <div class="modal-header">
+      <span>✏ Editar gasto</span>
+      <button class="modal-close" onclick="closeEditRealExpense()">×</button>
+    </div>
+    <div id="em-fixed-note" class="modal-note" style="display:none">
+      ⓘ Gasto fijo del presupuesto — los cambios aplican solo a este mes. Si cambias el pagador, el gasto se desvinculará del presupuesto.
+    </div>
+    <div class="modal-body">
+      <div>
+        <label class="modal-label" for="em-concepto">Concepto</label>
+        <input id="em-concepto" type="text" class="modal-input" placeholder="Concepto..." onkeydown="if(event.key==='Enter')saveEditRealExpense()">
+      </div>
+      <div>
+        <label class="modal-label" for="em-cat">Categoría</label>
+        <select id="em-cat" class="modal-input"></select>
+      </div>
+      <div>
+        <label class="modal-label" for="em-monto">Monto</label>
+        <input id="em-monto" type="number" class="modal-input" placeholder="0" min="0" step="100" onkeydown="if(event.key==='Enter')saveEditRealExpense()">
+      </div>
+      <div>
+        <label class="modal-label" for="em-pagador">¿Quién pagó?</label>
+        <select id="em-pagador" class="modal-input">
+          <option value="">— Sin asignar —</option>
+          <option value="ang">Angélica</option>
+          <option value="jor">Jorge</option>
+        </select>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-danger btn-sm" onclick="deleteFromEditModal()">🗑 Eliminar</button>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-outline btn-sm" onclick="closeEditRealExpense()">Cancelar</button>
+        <button class="btn btn-primary btn-sm" onclick="saveEditRealExpense()">Guardar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// Populate category select in modal once DOM is ready
+(function(){
+  function fillModalCats(){
+    const sel=document.getElementById('em-cat');
+    if(!sel||typeof CATS==='undefined')return;
+    sel.innerHTML=CATS.map(c=>`<option value="${c.key}">${c.key}</option>`).join('');
+  }
+  document.addEventListener('DOMContentLoaded',fillModalCats);
+  if(document.readyState!=='loading')fillModalCats();
+})();
 </script>
 </body>
 </html>
-
-
