@@ -353,6 +353,10 @@ input.standalone:focus{border-color:var(--sage);box-shadow:0 0 0 3px rgba(122,96
 .persona-cat-bar-fill{height:100%;border-radius:3px;transition:width .4s;}
 .persona-cat-pct{font-size:10px;font-weight:600;color:var(--text2);width:28px;text-align:right;flex-shrink:0;font-variant-numeric:tabular-nums;}
 .persona-cat-amt{font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;flex-shrink:0;white-space:nowrap;}
+.detalle-edit-btn{background:rgba(122,96,232,.1);color:#7A60E8;border:1px solid rgba(122,96,232,.2);border-radius:5px;font-size:10.5px;font-weight:600;padding:3px 8px;cursor:pointer;white-space:nowrap;font-family:'Inter',sans-serif;flex-shrink:0;transition:all .15s;}
+.detalle-edit-btn:hover{background:var(--sage);color:#fff;}
+.detalle-del-btn{background:none;border:none;cursor:pointer;color:var(--text2);font-size:13px;padding:3px 5px;border-radius:4px;line-height:1;flex-shrink:0;transition:all .15s;}
+.detalle-del-btn:hover{color:var(--red);background:var(--red-bg);}
 /* ── EDIT EXPENSE MODAL ──────────────────────────────────────── */
 .modal-overlay{position:fixed;inset:0;background:rgba(22,8,64,.55);z-index:300;display:none;align-items:center;justify-content:center;padding:20px;}
 .modal-overlay.open{display:flex;}
@@ -1622,7 +1626,7 @@ function renderRealExpenses(){
     <td style="text-align:right;"><input type="number" value="${exp.monto||''}" placeholder="0" min="0" step="100" onchange="updateRealExpense(${exp.id},'monto',this.value)" style="text-align:right;width:100%;"></td>
     <td><select id="rpag${exp.id}" onchange="updateRealExpense(${exp.id},'pagador',this.value);refreshTarjetaSelect(${exp.id})"><option value="">—</option><option value="ang"${pg==='ang'?' selected':''}>Angélica</option><option value="jor"${pg==='jor'?' selected':''}>Jorge</option></select></td>
     <td><select id="rtar${exp.id}" onchange="updateRealExpense(${exp.id},'tarjeta',this.value)">${tarjetaOptions(pg,exp.tarjeta||'')}</select></td>
-    <td style="text-align:center;white-space:nowrap;"><button class="edit-btn" onclick="openEditRealExpense(${exp.id})" title="Editar">✏</button><button class="delete-btn" onclick="removeRealExpense(${exp.id})" title="${exp.srcId?'Quitar de este mes':'Eliminar'}">×</button></td>`;
+    <td style="text-align:center;white-space:nowrap;"><button class="edit-btn" onclick="openEditRealExpense(${exp.id})" title="Editar" style="font-size:11px;font-weight:600;padding:3px 7px;border-radius:4px;background:rgba(122,96,232,.1);color:#7A60E8;border:1px solid rgba(122,96,232,.2);">Editar</button><button class="delete-btn" onclick="removeRealExpense(${exp.id})" title="${exp.srcId?'Quitar de este mes':'Eliminar'}">×</button></td>`;
     tb.appendChild(tr);
   });
 }
@@ -2131,6 +2135,8 @@ function renderDetallePersonas(){
             <span class="detalle-concepto" title="${esc(g.concepto||g.cat||'—')}">${esc(g.concepto||g.cat||'—')}</span>
             <span class="detalle-cat-lbl" title="${esc(catObj.key)}">${esc(catObj.key)}</span>
             <span class="detalle-monto" style="color:${p.color};">${fmt(g.monto||0)}</span>
+            <button onclick="openEditRealExpense(${g.id})" class="detalle-edit-btn">Editar</button>
+            <button onclick="removeRealExpense(${g.id})" class="detalle-del-btn" title="${g.srcId?'Quitar de este mes':'Eliminar'}">×</button>
           </div>`;
         }).join('')
       :'<div class="detalle-empty">Sin gastos registrados.</div>';
